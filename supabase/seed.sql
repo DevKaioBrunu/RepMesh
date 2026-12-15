@@ -16,3 +16,6 @@ insert into public.exercises(id,name,muscle,equipment,instructions) values
 ('10000000-0000-4000-a000-000000000014','Prancha abdominal','Abdômen','Peso corporal','Mantenha quadril e ombros alinhados. Respire durante toda a sustentação.'),
 ('10000000-0000-4000-a000-000000000015','Flexão de braços','Peito','Peso corporal','Mantenha o corpo alinhado e flexione os cotovelos sem deixar o quadril cair.')
 on conflict(id) do nothing;
+
+-- Instala o catálogo textual autorizado após criar os UUIDs globais estáveis.
+select private.install_text_catalog_20261211();

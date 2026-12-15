@@ -80,16 +80,17 @@ test("painel real e editor responsivo", async ({ page, browser }) => {
   ).toBeVisible();
   await other.close();
 });
-test("professor → convite local → publicação A/B → séries mobile → histórico", async ({
+test("professor → cadastro por CPF → publicação A/B → séries mobile → histórico", async ({
   browser,
   page,
-  request,
 }) => {
   localOnly();
   const db = admin(),
     suffix = randomUUID().slice(0, 8),
     teacherEmail = `e2e-prof-${suffix}@atlas.example`,
-    studentEmail = `e2e-aluno-${suffix}@atlas.example`;
+    studentCPF = fakeCPF(
+      String(Math.floor(100000000 + Math.random() * 899999999)),
+    );
   for (const [email, name, role] of [
     [teacherEmail, "Professora de teste", "teacher"],
   ]) {
@@ -116,55 +117,32 @@ test("professor → convite local → publicação A/B → séries mobile → hi
     .getByRole("button", { name: "Adicionar aluno", exact: true })
     .click();
   await page.getByLabel("Nome completo").fill("Aluno de teste");
-  await page
-    .getByLabel("CPF", { exact: true })
-    .fill(fakeCPF(String(Math.floor(100000000 + Math.random() * 899999999))));
-  await page.getByLabel("E-mail do convite").fill(studentEmail);
+  await page.getByLabel("CPF", { exact: true }).fill(studentCPF);
   const register = page.waitForResponse((r) =>
-    r.url().endsWith("/api/students/save"),
+    r.url().endsWith("/api/students/direct"),
   );
-  await page.getByRole("button", { name: "Salvar e enviar convite" }).click();
+  await page.getByRole("button", { name: "Cadastrar aluno" }).click();
   const created = await (await register).json();
-  expect(created.warning).toBeUndefined();
   expect(created.error).toBeUndefined();
   const rid = created.data;
   await expect(page.getByRole("dialog")).not.toBeVisible();
-  // Lê somente a caixa SMTP local. O token não é impresso nem salvo em relatórios.
-  let token = "";
-  for (let attempt = 0; attempt < 10 && !token; attempt++) {
-    const response = await request.get(
-      `${process.env.MAILBOX_URL || "http://127.0.0.1:54324"}/api/v1/messages`,
-    );
-    const inbox = await response.json();
-    const message = inbox.messages?.find((m: { To: { Address: string }[] }) =>
-      m.To.some((to) => to.Address === studentEmail),
-    );
-    if (message) {
-      const mail = await (
-        await request.get(
-          `${process.env.MAILBOX_URL || "http://127.0.0.1:54324"}/api/v1/message/${message.ID}`,
-        )
-      ).json();
-      token =
-        (mail.Text as string).match(/convite#token=([a-f0-9]{64})/)?.[1] || "";
-    }
-  }
-  expect(Boolean(token)).toBe(true);
   await page.goto(`/fichas/nova?aluno=${rid}`);
   await page
     .getByLabel("Título da ficha", { exact: true })
     .fill("Plano de teste A/B");
+  await page.getByLabel("Buscar na biblioteca").fill("Supino reto com barra");
   await page
     .locator(".library-item")
-    .filter({ hasText: "Supino reto com barra" })
+    .filter({ has: page.getByText("Supino reto com barra", { exact: true }) })
     .locator("input")
     .check();
+  await page.getByLabel("Buscar na biblioteca").fill("Tríceps na polia");
   await page
     .locator(".library-item")
-    .filter({ hasText: "Tríceps na polia" })
+    .filter({ has: page.getByText("Tríceps na polia", { exact: true }) })
     .locator("input")
     .check();
-  await page.locator(".library-footer button").click();
+  await page.getByRole("button", { name: /Adicionar \(/ }).click();
   await expect(page.locator(".prescription-row")).toHaveCount(2);
   await page
     .getByRole("button", { name: "Subir Tríceps na polia", exact: true })
@@ -174,12 +152,13 @@ test("professor → convite local → publicação A/B → séries mobile → hi
   );
   await page.getByRole("button", { name: "Divisão", exact: true }).click();
   await page.getByLabel("Nome da divisão", { exact: true }).fill("B • Pernas");
+  await page.getByLabel("Buscar na biblioteca").fill("Agachamento livre");
   await page
     .locator(".library-item")
-    .filter({ hasText: "Agachamento livre" })
+    .filter({ has: page.getByText("Agachamento livre", { exact: true }) })
     .locator("input")
     .check();
-  await page.locator(".library-footer button").click();
+  await page.getByRole("button", { name: /Adicionar \(/ }).click();
   const saving = page.waitForResponse((r) =>
     r.url().endsWith("/api/plans/save"),
   );
@@ -195,44 +174,10 @@ test("professor → convite local → publicação A/B → séries mobile → hi
     hasTouch: true,
   });
   const student = await mobile.newPage();
-  await student.goto(`/convite#token=${token}`);
-  await student
-    .getByRole("button", { name: "Recebi um convite", exact: true })
-    .click();
-  await student.getByLabel("Seu nome", { exact: true }).fill("Aluno de teste");
-  await student.getByLabel("E-mail", { exact: true }).fill(studentEmail);
-  await student.getByLabel("Senha", { exact: true }).fill(password!);
-  await student
-    .getByRole("button", { name: "Criar acesso", exact: true })
-    .click();
-  await expect(
-    student.getByRole("status").filter({ hasText: "Confira seu e-mail" }),
-  ).toBeVisible();
-  const messages = await (
-    await request.get(
-      `${process.env.MAILBOX_URL || "http://127.0.0.1:54324"}/api/v1/messages`,
-    )
-  ).json();
-  const confirmation = messages.messages.find(
-    (m: { Subject: string; To: { Address: string }[] }) =>
-      m.To.some((to) => to.Address === studentEmail) &&
-      !m.Subject.includes("convite"),
-  );
-  expect(Boolean(confirmation)).toBe(true);
-  const confirmationMail = await (
-    await request.get(
-      `${process.env.MAILBOX_URL || "http://127.0.0.1:54324"}/api/v1/message/${confirmation.ID}`,
-    )
-  ).json();
-  const confirmationLink = (confirmationMail.Text as string).match(
-    /https?:\/\/[^\s<>()]+/,
-  )?.[0];
-  expect(Boolean(confirmationLink)).toBe(true);
-  await student.goto(confirmationLink!);
-  await expect(
-    student.getByRole("heading", { name: "Seu convite de acompanhamento" }),
-  ).toBeVisible();
-  await student.getByRole("button", { name: "Aceitar acompanhamento" }).click();
+  await student.goto("/");
+  await student.getByRole("button", { name: "Sou aluno", exact: true }).click();
+  await student.getByLabel("CPF", { exact: true }).fill(studentCPF);
+  await student.getByRole("button", { name: "Entrar", exact: true }).click();
   await expect(
     student.getByRole("heading", { name: "Seu próximo treino está a caminho" }),
   ).toBeVisible();
@@ -267,6 +212,18 @@ test("professor → convite local → publicação A/B → séries mobile → hi
   await expect(
     student.getByRole("heading", { name: "Registrar série 2" }),
   ).toBeVisible();
+  const originalSession = await db.from("sessions").select("version_id").eq("relationship_id", rid).eq("status", "in_progress").single();
+  expect(originalSession.error).toBeNull();
+  const originalVersion = await db.from("plan_versions").select("snapshot").eq("id", originalSession.data!.version_id).single();
+  expect(originalVersion.error).toBeNull();
+  await page.getByLabel("Título da ficha", { exact: true }).fill("Plano revisado de teste");
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Publicar ficha", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Ficha publicada" })).toBeVisible();
+  const retained = await db.from("sessions").select("version_id").eq("relationship_id", rid).eq("status", "in_progress").single();
+  expect(retained.data!.version_id).toBe(originalSession.data!.version_id);
+  const retainedVersion = await db.from("plan_versions").select("snapshot").eq("id", originalSession.data!.version_id).single();
+  expect(retainedVersion.data!.snapshot).toEqual(originalVersion.data!.snapshot);
   await student.reload();
   await expect(
     student.getByRole("heading", { name: "Registrar série 2" }),

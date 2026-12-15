@@ -9,3 +9,16 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 coverage/
+
+/.agents/
+/.spec/
+/docs/
+/DocsExempl/
+/prompts/
+/Prompts/
+/scripts/*
+!/scripts/preparar-catalogo.py
+!/scripts/integration-direct-access.mjs
+/Skills/
+/AGENTS.md
+/CONTRIBUTORS.md

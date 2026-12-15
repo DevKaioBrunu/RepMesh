@@ -7,15 +7,16 @@ import {
   rpc,
   fakeCPF,
   fixtureDraft,
+  directFixture,
   password,
   url,
   key,
+  seedExerciseIds,
 } from "./demo-utils.mjs";
 import { createClient } from "@supabase/supabase-js";
 localOnly();
 const db = admin();
-const suffix = randomUUID().slice(0, 8),
-  email = `test-${suffix}@atlas.example`;
+const suffix = randomUUID().slice(0, 8);
 for (const prefix of ["teacher", "other"]) {
   const { data, error } = await db.auth.admin.createUser({
     email: `${prefix}-${suffix}@atlas.example`,
@@ -35,116 +36,65 @@ const teacher = await login(`teacher-${suffix}@atlas.example`),
 const {
   data: { user: owner },
 } = await teacher.auth.getUser();
-const {
-  data: { user },
-  error,
-} = await db.auth.admin.createUser({
-  email,
-  password,
-  email_confirm: true,
-  user_metadata: { name: "Aluno de integração", role: "teacher" },
-});
-if (error) throw error;
-const student = await login(email);
 const checks = [];
-assert.equal(
-  (await student.from("profiles").select("role").eq("id", user.id).single())
-    .data.role,
-  "student",
-);
-checks.push("Metadados de cadastro não elevam o papel da conta");
 async function denied(sb, name, args, label) {
   const { error } = await sb.rpc(name, args);
   assert.ok(error, label);
   checks.push(label);
 }
-const base = String(Math.floor(100000000 + Math.random() * 899999999));
-const cpf = fakeCPF(base),
-  masked = cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
+const cpf = fakeCPF(String(Math.floor(100000000 + Math.random() * 899999999)));
+const masked = cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
 await denied(
-  teacher,
-  "register_student",
-  { p_name: "Aluno", p_cpf: "11111111111", p_email: email },
+  db,
+  "reserve_direct_student",
+  { p_teacher: owner.id, p_cpf: "11111111111" },
   "CPF inválido negado no PostgreSQL",
 );
-const args = {
-  p_name: "Aluno de integração",
-  p_cpf: cpf,
-  p_email: email,
-  p_objective: "Força",
-  p_level: "Iniciante",
-};
-const [r1, r2] = await Promise.all([
-  rpc(teacher, "register_student", args),
-  rpc(teacher, "register_student", { ...args, p_cpf: masked }),
+const [reserved1, reserved2] = await Promise.all([
+  rpc(db, "reserve_direct_student", { p_teacher: owner.id, p_cpf: cpf }),
+  rpc(db, "reserve_direct_student", { p_teacher: owner.id, p_cpf: masked }),
 ]);
-assert.equal(r1, r2);
-checks.push("Cadastro concorrente e CPF mascarado preservam um único vínculo");
+assert.equal(reserved1.student_id, reserved2.student_id);
+const fixture = await directFixture(
+  db,
+  owner.id,
+  cpf,
+  "Aluno de integração",
+  "Força",
+);
+const repeat = await directFixture(
+  db,
+  owner.id,
+  masked,
+  "Aluno de integração",
+  "Força",
+);
+const r1 = fixture.id;
+assert.equal(r1, repeat.id);
+const user = { id: fixture.accountId };
+const student = await login(fixture.email);
+checks.push("CPF mascarado e repetição preservam identidade e vínculo");
 assert.equal(await rpc(teacher, "find_student_by_cpf", { p_cpf: masked }), r1);
 checks.push("Busca exata por CPF encontra somente o vínculo do professor");
 assert.equal(await rpc(other, "find_student_by_cpf", { p_cpf: cpf }), null);
 checks.push("Busca por CPF de outro contexto não revela a identidade");
-const { data: inv } = await teacher
-  .from("invitations")
-  .select("*")
-  .eq("relationship_id", r1)
-  .eq("status", "pending")
-  .single();
-let delivery = await rpc(db, "invitation_delivery", {
-  p_id: inv.id,
-  p_teacher: owner.id,
-});
-const oldToken = delivery.token;
 await denied(
-  other,
-  "accept_invitation",
-  { p_token: delivery.token },
-  "Conta diferente não assume identidade",
+  teacher,
+  "register_student",
+  { p_name: "Aluno", p_cpf: cpf, p_email: "fake@example.invalid" },
+  "Cadastro legado indisponível ao cliente",
 );
-await rpc(teacher, "invitation_action", { p_id: inv.id, p_action: "revoke" });
 await denied(
   student,
   "accept_invitation",
-  { p_token: delivery.token },
-  "Convite revogado negado",
-);
-await rpc(teacher, "invitation_action", { p_id: inv.id, p_action: "resend" });
-delivery = await rpc(db, "invitation_delivery", {
-  p_id: inv.id,
-  p_teacher: owner.id,
-});
-await denied(
-  student,
-  "accept_invitation",
-  { p_token: oldToken },
-  "Reenvio invalida token anterior",
-);
-await db
-  .from("invitations")
-  .update({ expires_at: "2000-01-01T00:00:00Z" })
-  .eq("id", inv.id);
-await denied(
-  student,
-  "accept_invitation",
-  { p_token: delivery.token },
-  "Convite vencido negado",
-);
-await rpc(teacher, "invitation_action", { p_id: inv.id, p_action: "resend" });
-delivery = await rpc(db, "invitation_delivery", {
-  p_id: inv.id,
-  p_teacher: owner.id,
-});
-await rpc(student, "accept_invitation", { p_token: delivery.token });
-await denied(
-  student,
-  "accept_invitation",
-  { p_token: delivery.token },
-  "Convite usado negado",
+  { p_token: "0".repeat(64) },
+  "Aceite legado indisponível ao cliente",
 );
 const { data: catalog } = await teacher
   .from("exercises")
   .select("*")
   .is("owner_id", null)
+  .in("id", seedExerciseIds)
   .order("id");
 const draft = fixtureDraft(catalog);
 draft.title = `Integração ${suffix}`;
@@ -319,42 +269,36 @@ const direct = await student
   .eq("id", user.id);
 assert.ok(direct.error);
 checks.push("Aluno não altera seu papel por DML");
-await denied(
-  student,
-  "invitation_delivery",
-  { p_id: inv.id, p_teacher: owner.id },
-  "Cliente não acessa entrega privada de convite",
-);
 const anon = createClient(url, key, { auth: { persistSession: false } });
+const attempt = await anon.auth.signUp({
+  email: `signup-${randomUUID()}@atlas.example`,
+  password: `Fake-${randomUUID()}`,
+});
+if (!attempt.error && attempt.data.user?.id)
+  await db.auth.admin.deleteUser(attempt.data.user.id);
+assert.ok(attempt.error, "Cadastro público deve estar desativado");
+checks.push("Cadastro público desativado no Supabase Auth");
 assert.ok((await anon.from("relationships").select("*")).error);
 checks.push("Anônimo não lê vínculos");
-// Mesmo CPF em outro contexto: nenhuma identidade/e-mail é revelada ao professor.
-const second = await rpc(other, "register_student", {
-  ...args,
-  p_name: "Nome submetido por outro professor",
-  p_email: `intruso-${suffix}@atlas.example`,
-});
-const { data: secondInv } = await other
-  .from("invitations")
-  .select("*")
-  .eq("relationship_id", second)
-  .single();
+// Mesmo CPF mantém a conta e cria um acompanhamento independente.
 const {
   data: { user: otherUser },
 } = await other.auth.getUser();
-const privateDelivery = await rpc(db, "invitation_delivery", {
-  p_id: secondInv.id,
-  p_teacher: otherUser.id,
-});
-assert.equal(privateDelivery.email, email);
+const secondFixture = await directFixture(
+  db,
+  otherUser.id,
+  cpf,
+  "Nome de outro professor",
+);
+const second = secondFixture.id;
+assert.equal(secondFixture.accountId, user.id);
 assert.equal(
   (await other.from("relationships").select("*").eq("id", second).single()).data
     .display_name,
-  "Nome submetido por outro professor",
+  "Nome de outro professor",
 );
-await rpc(student, "accept_invitation", { p_token: privateDelivery.token });
 checks.push(
-  "Conta existente aprova com identidade verificada; destino digitado não assume perfil",
+  "Dois professores compartilham identidade e mantêm vínculos independentes",
 );
 const exid = await rpc(teacher, "save_exercise", {
   p_id: null,

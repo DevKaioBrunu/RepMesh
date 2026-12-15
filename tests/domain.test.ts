@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   draftSchema,
   normalizeCPF,
-  studentSchema,
+  directStudentSchema,
   validCPF,
 } from "../src/domains/validation";
 import {
@@ -37,12 +37,11 @@ describe("identificação privada", () => {
     ])
       expect(validCPF(value)).toBe(false);
   });
-  it("rejeita e-mail e CPF inválidos também na regra de servidor", () => {
+  it("rejeita CPF inválido também na regra de servidor", () => {
     expect(
-      studentSchema.safeParse({
+      directStudentSchema.safeParse({
         name: "Aluno fictício",
         cpf: "00000000000",
-        email: "inválido",
       }).success,
     ).toBe(false);
   });

@@ -24,6 +24,7 @@ import {
   days,
   prescription,
   prescriptionText,
+  type Exercise,
   type Draft,
   type Plan,
   type Prescription,
@@ -57,7 +58,12 @@ export function Editor({
     [query, setQuery] = useState(""),
     [muscle, setMuscle] = useState(""),
     [equipment, setEquipment] = useState(""),
-    [picked, setPicked] = useState<string[]>([]),
+    [picked, setPicked] = useState<Exercise[]>([]),
+    [page, setPage] = useState(1),
+    [catalog, setCatalog] = useState<{items: Exercise[]; total: number; pageSize: number; muscles: string[]; equipment: string[]} | null>(null),
+    [catalogError, setCatalogError] = useState(""),
+    [catalogLoading, setCatalogLoading] = useState(true),
+    [retryCatalog, setRetryCatalog] = useState(0),
     [errors, setErrors] = useState<string[]>([]),
     [backup, setBackup] = useState<Draft | null>(() => {
       try {
@@ -109,6 +115,28 @@ export function Editor({
       document.removeEventListener("click", leave, true);
     };
   }, [dirty]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCatalogLoading(true);
+      setCatalogError("");
+      try {
+        const params = new URLSearchParams({ query, muscle, equipment, page: String(page) });
+        const response = await fetch(`/api/exercises/search?${params}`, { signal: controller.signal, cache: "no-store" });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || "Não foi possível carregar os exercícios.");
+        if (!controller.signal.aborted) {
+          const last = Math.max(1, Math.ceil(body.total / body.pageSize));
+          if (page > last) setPage(last); else setCatalog(body);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setCatalogError(error instanceof Error ? error.message : "Falha de conexão.");
+      } finally {
+        if (!controller.signal.aborted) setCatalogLoading(false);
+      }
+    }, 200);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [query, muscle, equipment, page, retryCatalog]);
   if (planId !== "nova" && !existing)
     return (
       <Empty
@@ -155,9 +183,7 @@ export function Editor({
     });
   }
   function addExercises() {
-    const rows = picked
-      .map((id) => data.exercises.find((e) => e.id === id)!)
-      .map(prescription);
+    const rows = picked.map(prescription);
     update({
       ...draft,
       divisions: draft.divisions.map((d, i) =>
@@ -225,13 +251,7 @@ export function Editor({
         "Ficha publicada. Vale a partir do próximo treino iniciado.",
       );
   }
-  const items = data.exercises.filter(
-    (e) =>
-      !e.archived &&
-      e.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) &&
-      (!muscle || e.muscle === muscle) &&
-      (!equipment || e.equipment === equipment),
-  );
+  const items = catalog?.items ?? [];
   return (
     <div className="editor">
       <Link className="back-link" href={template ? "/modelos" : "/fichas"}>
@@ -346,7 +366,9 @@ export function Editor({
                   .map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.display_name}
-                      {r.status === "pending" ? " • convite pendente" : ""}
+                      {r.status === "pending"
+                        ? " • aguardando confirmação"
+                        : ""}
                     </option>
                   ))}
               </select>
@@ -839,27 +861,27 @@ export function Editor({
                 placeholder="Buscar exercício"
                 aria-label="Buscar na biblioteca"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => { setCatalogLoading(true); setPage(1); setQuery(e.target.value); }}
               />
             </label>
             <div className="form-grid">
               <select
                 aria-label="Filtrar grupo muscular"
                 value={muscle}
-                onChange={(e) => setMuscle(e.target.value)}
+                onChange={(e) => { setCatalogLoading(true); setPage(1); setMuscle(e.target.value); }}
               >
                 <option value="">Todos os grupos</option>
-                {[...new Set(data.exercises.map((e) => e.muscle))].map((m) => (
+                {(catalog?.muscles ?? []).map((m) => (
                   <option key={m}>{m}</option>
                 ))}
               </select>
               <select
                 aria-label="Filtrar equipamento"
                 value={equipment}
-                onChange={(e) => setEquipment(e.target.value)}
+                onChange={(e) => { setCatalogLoading(true); setPage(1); setEquipment(e.target.value); }}
               >
                 <option value="">Equipamentos</option>
-                {[...new Set(data.exercises.map((e) => e.equipment))].map(
+                {(catalog?.equipment ?? []).map(
                   (m) => (
                     <option key={m}>{m}</option>
                   ),
@@ -868,19 +890,19 @@ export function Editor({
             </div>
           </div>
           <div className="library-items">
-            {items.map((e) => (
+            {catalogLoading ? <p role="status">Carregando exercícios…</p> : catalogError ? <div role="alert"><p>{catalogError}</p><button className="btn secondary" onClick={() => setRetryCatalog((n) => n + 1)}>Tentar novamente</button></div> : items.map((e) => (
               <label
-                className={`library-item ${picked.includes(e.id) ? "picked" : ""}`}
+                className={`library-item ${picked.some((item) => item.id === e.id) ? "picked" : ""}`}
                 key={e.id}
               >
                 <input
                   type="checkbox"
-                  checked={picked.includes(e.id)}
+                  checked={picked.some((item) => item.id === e.id)}
                   onChange={() =>
                     setPicked(
-                      picked.includes(e.id)
-                        ? picked.filter((id) => id !== e.id)
-                        : [...picked, e.id],
+                      picked.some((item) => item.id === e.id)
+                        ? picked.filter((item) => item.id !== e.id)
+                        : [...picked, e],
                     )
                   }
                 />
@@ -892,12 +914,17 @@ export function Editor({
                 </div>
               </label>
             ))}
-            {!items.length && (
+            {!catalogLoading && !catalogError && !items.length && (
               <p className="muted">
                 Nenhum movimento encontrado. Ajuste os filtros.
               </p>
             )}
           </div>
+          {catalog && !catalogError && <div className="library-pagination" aria-label="Paginação da biblioteca">
+            <button className="btn secondary" disabled={page <= 1 || catalogLoading} onClick={() => { setCatalogLoading(true); setPage((n) => n - 1); }}>Anterior</button>
+            <span>Página {page} de {Math.max(1, Math.ceil(catalog.total / catalog.pageSize))}</span>
+            <button className="btn secondary" disabled={page * catalog.pageSize >= catalog.total || catalogLoading} onClick={() => { setCatalogLoading(true); setPage((n) => n + 1); }}>Próxima</button>
+          </div>}
           <div className="library-footer">
             <button
               className="btn primary full"

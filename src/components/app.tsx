@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import type { Bundle } from "@/domains/types";
-import { brand } from "@/lib/brand";
+import { brand, photoUpdatedEvent } from "@/lib/brand";
 import { Avatar, Head } from "./ui";
 import {
   Dashboard,
@@ -31,6 +31,7 @@ import {
 } from "./pages";
 import { Editor } from "./editor";
 import { StudentHome, Workout } from "./workout";
+import { AdminTeachers } from "./admin";
 export type Mutation = <T = unknown>(
   action: string,
   body: unknown,
@@ -73,12 +74,6 @@ export function App({ configured }: { configured: boolean }) {
     return () => window.clearTimeout(task);
   }, [configured, refresh]);
   useEffect(() => {
-    const hash = new URLSearchParams(window.location.hash.slice(1));
-    const token = hash.get("token");
-    if (token) {
-      sessionStorage.setItem("atlas-invite", token);
-      window.history.replaceState(null, "", window.location.pathname);
-    }
     const on = () => setOnline(true),
       off = () => setOnline(false);
     window.addEventListener("online", on);
@@ -89,19 +84,15 @@ export function App({ configured }: { configured: boolean }) {
     };
   }, []);
   useEffect(() => {
+    const onPhoto = () => void refresh();
+    window.addEventListener(photoUpdatedEvent, onPhoto);
+    return () => window.removeEventListener(photoUpdatedEvent, onPhoto);
+  }, [refresh]);
+  useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(""), 6500);
     return () => clearTimeout(t);
   }, [notice]);
-  useEffect(() => {
-    if (
-      data?.profile.role === "student" &&
-      pathname !== "/convite" &&
-      sessionStorage.getItem("atlas-invite")
-    ) {
-      router.replace("/convite");
-    }
-  }, [data, pathname, router]);
   const mutate: Mutation = async <T,>(
     action: string,
     body: unknown,
@@ -189,12 +180,21 @@ export function App({ configured }: { configured: boolean }) {
         <Auth
           onSuccess={async () => {
             await refresh();
-            router.push(
-              sessionStorage.getItem("atlas-invite") ? "/convite" : "/",
-            );
+            router.push("/");
           }}
           onError={setError}
         />
+      </>
+    );
+  if (data.profile.role === "admin")
+    return (
+      <>
+        {feedback}
+        {pathname === "/senha" ? (
+          <Password data={data} mutate={mutate} busy={busy} />
+        ) : (
+          <AdminTeachers logout={() => void logout()} />
+        )}
       </>
     );
   const teacher = data.profile.role === "teacher";
@@ -214,8 +214,7 @@ export function App({ configured }: { configured: boolean }) {
   const section = pathname.split("/")[1];
   const props = { data, mutate, busy };
   let content;
-  if (section === "convite") content = <Invite {...props} />;
-  else if (section === "senha") content = <Password {...props} />;
+  if (section === "senha") content = <Password {...props} />;
   else if (section === "perfil") content = <ProfilePage {...props} />;
   else if (section === "historico") content = <HistoryPage {...props} />;
   else if (teacher) {
@@ -287,7 +286,13 @@ export function App({ configured }: { configured: boolean }) {
             </p>
           </div>
           <Link href="/perfil" className="user-card">
-            <Avatar name={data.profile.name} small />
+            <Avatar
+              name={data.profile.name}
+              small
+              photoVersion={
+                data.profile.role === "student" ? data.photoVersion : null
+              }
+            />
             <span>
               <strong>{data.profile.name}</strong>
               <small>{teacher ? "Professor" : "Aluno"}</small>
@@ -321,7 +326,13 @@ export function App({ configured }: { configured: boolean }) {
               {online ? "Conectado" : "Sem conexão"}
             </span>
             <Link href="/perfil" aria-label="Abrir perfil">
-              <Avatar name={data.profile.name} small />
+              <Avatar
+                name={data.profile.name}
+                small
+                photoVersion={
+                  data.profile.role === "student" ? data.photoVersion : null
+                }
+              />
             </Link>
           </div>
         </header>
@@ -367,7 +378,7 @@ function Auth({
   onSuccess: () => Promise<void>;
   onError: (s: string) => void;
 }) {
-  const [mode, setMode] = useState<"login" | "signup" | "recover">("login"),
+  const [mode, setMode] = useState<"login" | "student" | "recover">("login"),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -384,7 +395,7 @@ function Auth({
       });
       const b = await r.json();
       if (!r.ok) throw new Error(b.error);
-      if (mode === "login") await onSuccess();
+      if (mode === "login" || mode === "student") await onSuccess();
       else setMessage(b.message);
     } catch (e) {
       const passwordField =
@@ -427,66 +438,63 @@ function Auth({
         <div className="auth-form">
           <p className="eyebrow">Bem-vindo ao {brand.name}</p>
           <h2>
-            {mode === "login"
-              ? "Vamos treinar?"
-              : mode === "signup"
-                ? "Crie seu acesso"
+            {mode === "student"
+              ? "Acesso do aluno"
+              : mode === "login"
+                ? "Vamos treinar?"
                 : "Recupere seu acesso"}
           </h2>
           <p className="muted">
-            {mode === "login"
-              ? "Entre para acompanhar o que vem pela frente."
-              : mode === "signup"
-                ? "Use o e-mail que recebeu seu convite de aluno."
+            {mode === "student"
+              ? "Informe o CPF cadastrado pelo seu professor."
+              : mode === "login"
+                ? "Professores entram com e-mail e senha."
                 : "Enviaremos um link para redefinir sua senha."}
           </p>
           <form onSubmit={submit}>
-            {mode === "signup" && (
+            {mode === "student" ? (
               <label>
-                Seu nome
+                CPF
                 <input
-                  name="name"
+                  name="cpf"
+                  inputMode="numeric"
+                  autoComplete="off"
                   required
-                  autoComplete="name"
-                  maxLength={100}
+                  maxLength={14}
+                  placeholder="000.000.000-00"
+                />
+              </label>
+            ) : (
+              <label>
+                E-mail
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="voce@exemplo.com"
                 />
               </label>
             )}
-            <label>
-              E-mail
-              <input
-                name="email"
-                type="email"
-                required
-                autoComplete="email"
-                placeholder="voce@exemplo.com"
-              />
-            </label>
-            {mode !== "recover" && (
+            {mode !== "recover" && mode !== "student" && (
               <label>
                 Senha
                 <input
                   name="password"
                   type="password"
                   required
-                  minLength={mode === "signup" ? 12 : 1}
-                  autoComplete={
-                    mode === "signup" ? "new-password" : "current-password"
-                  }
-                  placeholder={
-                    mode === "signup" ? "Pelo menos 12 caracteres" : "Sua senha"
-                  }
+                  minLength={1}
+                  autoComplete="current-password"
+                  placeholder="Sua senha"
                 />
               </label>
             )}
             <button className="btn primary full" disabled={busy}>
               {busy
                 ? "Aguarde…"
-                : mode === "login"
+                : mode === "login" || mode === "student"
                   ? "Entrar"
-                  : mode === "signup"
-                    ? "Criar acesso"
-                    : "Enviar instruções"}
+                  : "Enviar instruções"}
               <ArrowRight size={18} />
             </button>
           </form>
@@ -498,12 +506,13 @@ function Auth({
           <div className="auth-options">
             <button
               className="text-btn"
+              type="button"
               onClick={() => {
-                setMode(mode === "signup" ? "login" : "signup");
+                setMode(mode === "student" ? "login" : "student");
                 setMessage("");
               }}
             >
-              {mode === "signup" ? "Já tenho acesso" : "Recebi um convite"}
+              {mode === "student" ? "Sou professor" : "Sou aluno"}
             </button>
             <button
               className="text-btn"
@@ -521,69 +530,6 @@ function Auth({
         </div>
       </section>
     </main>
-  );
-}
-function Invite({ mutate, busy }: PageProps) {
-  const router = useRouter();
-  const [token, setToken] = useState(() =>
-    typeof window === "undefined"
-      ? ""
-      : sessionStorage.getItem("atlas-invite") || "",
-  );
-  return (
-    <>
-      <Head
-        title="Seu convite de acompanhamento"
-        text="Aceite usando a conta verificada que recebeu o convite."
-      />
-      <section className="panel narrow">
-        <h2>Vamos começar?</h2>
-        <p>
-          Ao aceitar, seu professor poderá publicar fichas e acompanhar os
-          treinos realizados neste vínculo.
-        </p>
-        <label>
-          Código do convite
-          <input
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            autoComplete="off"
-            type="password"
-          />
-        </label>
-        <button
-          className="btn primary"
-          disabled={busy || !token}
-          onClick={async () => {
-            if (
-              await mutate(
-                "invitations/accept",
-                { token },
-                "Convite aceito. Seu treino está chegando.",
-              )
-            ) {
-              sessionStorage.removeItem("atlas-invite");
-              setToken("");
-              router.push("/treino");
-            }
-          }}
-        >
-          Aceitar acompanhamento
-          <Check size={18} />
-        </button>
-        <button
-          className="text-btn"
-          disabled={busy}
-          onClick={() => {
-            sessionStorage.removeItem("atlas-invite");
-            setToken("");
-            router.push("/treino");
-          }}
-        >
-          Agora não
-        </button>
-      </section>
-    </>
   );
 }
 function Password({ mutate, busy }: PageProps) {

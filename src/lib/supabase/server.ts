@@ -26,7 +26,7 @@ export async function supabaseServer() {
 }
 export function supabaseAdmin() {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY)
-    throw new Error("Entrega de convites não configurada");
+    throw new Error("Serviço de autenticação não configurado");
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY,

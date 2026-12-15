@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
@@ -17,7 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import type { PageProps } from "./app";
-import { brand } from "@/lib/brand";
+import { brand, photoUpdatedEvent } from "@/lib/brand";
 import { validCPF } from "@/domains/validation";
 import { Avatar, Badge, Empty, Head, Modal, TextLink, date } from "./ui";
 import {
@@ -85,7 +85,7 @@ export function Dashboard({ data }: PageProps) {
             label: "Alunos no acompanhamento",
             value: active.length,
             icon: Users,
-            sub: `${active.filter((r) => r.status === "pending").length} com convite pendente`,
+            sub: `${active.filter((r) => r.status === "pending").length} aguardando confirmação`,
           },
           {
             label: "Fichas publicadas",
@@ -145,7 +145,7 @@ export function Dashboard({ data }: PageProps) {
           ) : (
             <Empty
               title="Seu primeiro aluno começa aqui"
-              text="Cadastre um aluno e prepare a ficha enquanto ele aceita o convite."
+              text="Cadastre um aluno e prepare a primeira ficha."
               action={
                 <Link className="btn primary" href="/alunos">
                   <Plus size={17} />
@@ -226,9 +226,9 @@ export function Students(props: PageProps) {
     const result =
       modal === "new"
         ? await mutate<string>(
-            "students/save",
+            "students/direct",
             values,
-            "Aluno salvo. Convite preparado.",
+            "Aluno cadastrado. O acesso por CPF já está disponível.",
           )
         : await mutate(
             "students/update",
@@ -291,7 +291,7 @@ export function Students(props: PageProps) {
           >
             <option value="all">Em acompanhamento</option>
             <option value="active">Ativos</option>
-            <option value="pending">Convite pendente</option>
+            <option value="pending">Aguardando confirmação</option>
             <option value="ended">Encerrados</option>
           </select>
         </label>
@@ -312,6 +312,25 @@ export function Students(props: PageProps) {
           >
             Ver histórico
           </Link>
+          {selected.status === "pending" && (
+            <button
+              className="btn secondary"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  !confirm("Confirmar este aluno e liberar o acesso por CPF?")
+                )
+                  return;
+                await mutate(
+                  "students/confirm",
+                  { id: selected.id },
+                  "Aluno confirmado. Acesso por CPF liberado.",
+                );
+              }}
+            >
+              Confirmar cadastro
+            </button>
+          )}
           {selected.status !== "ended" && (
             <Link
               className="btn primary"
@@ -389,7 +408,7 @@ export function Students(props: PageProps) {
           <form onSubmit={submit}>
             <p className="muted">
               {modal === "new"
-                ? "Você já pode preparar a ficha enquanto o aluno ativa o acesso."
+                ? "Cadastre o aluno para liberar seu acesso por CPF."
                 : "Atualize os dados deste acompanhamento."}
             </p>
             <label>
@@ -419,19 +438,6 @@ export function Students(props: PageProps) {
                 <small id="cpf-help">
                   Usado somente para identificar o vínculo. Não aparece na
                   ficha.
-                </small>
-                <label>
-                  E-mail do convite
-                  <input
-                    name="email"
-                    type="email"
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-                <small>
-                  Se já houver uma conta, o convite chegará ao endereço
-                  previamente verificado.
                 </small>
               </>
             )}
@@ -464,58 +470,12 @@ export function Students(props: PageProps) {
               {busy
                 ? "Salvando…"
                 : modal === "new"
-                  ? "Salvar e enviar convite"
+                  ? "Cadastrar aluno"
                   : "Salvar cadastro"}
             </button>
           </form>
           {modal !== "new" && (
             <div className="detail-actions">
-              {data.invitations
-                .filter((i) => i.relationship_id === modal.id)
-                .map((i) => (
-                  <div key={i.id}>
-                    <Badge status={i.status} />
-                    <small>
-                      {" "}
-                      {new Date(i.expires_at) < new Date()
-                        ? "Expirado"
-                        : "Validade até"}{" "}
-                      {date(i.expires_at)}
-                    </small>
-                    {i.status !== "accepted" && modal.status === "pending" && (
-                      <div className="row-actions">
-                        <button
-                          className="btn secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            mutate(
-                              "invitations/action",
-                              { id: i.id, action: "resend" },
-                              "Convite reenviado.",
-                            )
-                          }
-                        >
-                          Reenviar convite
-                        </button>
-                        {i.status === "pending" && (
-                          <button
-                            className="text-btn danger"
-                            disabled={busy}
-                            onClick={() =>
-                              mutate(
-                                "invitations/action",
-                                { id: i.id, action: "revoke" },
-                                "Convite revogado.",
-                              )
-                            }
-                          >
-                            Revogar
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
               {modal.status !== "ended" && (
                 <button
                   className="text-btn danger"
@@ -553,20 +513,73 @@ export function Students(props: PageProps) {
     </>
   );
 }
+type CatalogResult = {
+  items: Exercise[];
+  total: number;
+  page: number;
+  pageSize: number;
+  muscles: string[];
+  equipment: string[];
+  modalities: string[];
+};
 export function Exercises({ data, mutate, busy }: PageProps) {
   const [query, setQuery] = useState(""),
     [muscle, setMuscle] = useState(""),
     [equipment, setEquipment] = useState(""),
     [scope, setScope] = useState(""),
+    [modality, setModality] = useState(""),
+    [page, setPage] = useState(1),
+    [result, setResult] = useState<CatalogResult | null>(null),
+    [catalogError, setCatalogError] = useState(""),
+    [loadingCatalog, setLoadingCatalog] = useState(true),
+    [retry, setRetry] = useState(0),
     [modal, setModal] = useState<Exercise | "new" | null>(null);
-  const items = data.exercises.filter(
-    (e) =>
-      !e.archived &&
-      e.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) &&
-      (!muscle || e.muscle === muscle) &&
-      (!equipment || e.equipment === equipment) &&
-      (!scope || (scope === "own" ? !!e.owner_id : !e.owner_id)),
-  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoadingCatalog(true);
+      setCatalogError("");
+      try {
+        const params = new URLSearchParams({
+          query,
+          muscle,
+          equipment,
+          scope,
+          modality,
+          page: String(page),
+        });
+        const response = await fetch(`/api/exercises/search?${params}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const body = await response.json();
+        if (!response.ok)
+          throw new Error(
+            body.error || "Não foi possível carregar os exercícios.",
+          );
+        if (!controller.signal.aborted) {
+          const next = body as CatalogResult;
+          if (page > Math.max(1, Math.ceil(next.total / next.pageSize))) {
+            setPage(Math.max(1, Math.ceil(next.total / next.pageSize)));
+            return;
+          }
+          setResult(next);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setCatalogError(
+            error instanceof Error ? error.message : "Falha de conexão.",
+          );
+      } finally {
+        if (!controller.signal.aborted) setLoadingCatalog(false);
+      }
+    }, 200);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query, muscle, equipment, scope, modality, page, retry, data]);
+  const items = result?.items ?? [];
   async function submit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault();
     const fields = Object.fromEntries(new FormData(ev.currentTarget));
@@ -594,80 +607,147 @@ export function Exercises({ data, mutate, busy }: PageProps) {
           </button>
         }
       />
-      <div className="toolbar wrap">
+      <div className="toolbar wrap catalog-toolbar">
         <label className="search">
           <Search size={18} />
           <input
             aria-label="Buscar exercício"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Busque um movimento"
+            onChange={(e) => {
+              setPage(1);
+              setQuery(e.target.value);
+            }}
+            placeholder="Buscar movimento"
           />
         </label>
         <select
           aria-label="Grupo muscular"
           value={muscle}
-          onChange={(e) => setMuscle(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setMuscle(e.target.value);
+          }}
         >
           <option value="">Todos os grupos</option>
-          {[...new Set(data.exercises.map((e) => e.muscle))].sort().map((m) => (
+          {(result?.muscles ?? []).map((m) => (
             <option key={m}>{m}</option>
           ))}
         </select>
         <select
           aria-label="Equipamento"
           value={equipment}
-          onChange={(e) => setEquipment(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setEquipment(e.target.value);
+          }}
         >
-          <option value="">Todos os equipamentos</option>
-          {[...new Set(data.exercises.map((e) => e.equipment))]
-            .sort()
-            .map((m) => (
-              <option key={m}>{m}</option>
-            ))}
+          <option value="">Equipamentos</option>
+          {(result?.equipment ?? []).map((m) => (
+            <option key={m}>{m}</option>
+          ))}
         </select>
         <select
           aria-label="Origem"
           value={scope}
-          onChange={(e) => setScope(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setScope(e.target.value);
+          }}
         >
           <option value="">Toda a biblioteca</option>
           <option value="global">Globais</option>
           <option value="own">Meus exercícios</option>
         </select>
-      </div>
-      <p className="muted small-text">{items.length} movimentos disponíveis</p>
-      {!items.length ? (
-        <Empty
-          title="Nenhum movimento encontrado"
-          text="Ajuste os filtros ou crie seu exercício personalizado."
-        />
-      ) : (
-        <div className="exercise-grid">
-          {items.map((e) => (
-            <article className="exercise-card" key={e.id}>
-              <div className="exercise-symbol">
-                <Dumbbell size={28} />
-                <span>{e.muscle}</span>
-              </div>
-              <div className="exercise-card-body">
-                <span className="tag">
-                  {e.owner_id ? "Personalizado" : `Biblioteca ${brand.name}`}
-                </span>
-                <h2>{e.name}</h2>
-                <p className="muted">{e.equipment}</p>
-                <p className="instructions">{e.instructions}</p>
-                <button
-                  className="btn secondary full"
-                  onClick={() => setModal(e)}
-                >
-                  {e.owner_id ? "Editar exercício" : "Ver e personalizar"}
-                  <ArrowUpRight size={17} />
-                </button>
-              </div>
-            </article>
+        <select
+          aria-label="Modalidade"
+          value={modality}
+          onChange={(e) => {
+            setPage(1);
+            setModality(e.target.value);
+          }}
+        >
+          <option value="">Modalidades</option>
+          {(result?.modalities ?? []).map((m) => (
+            <option key={m}>{m}</option>
           ))}
+        </select>
+      </div>
+      {loadingCatalog ? (
+        <p role="status">Carregando exercícios…</p>
+      ) : catalogError ? (
+        <div role="alert">
+          <p>{catalogError}</p>
+          <button
+            className="btn secondary"
+            onClick={() => setRetry((n) => n + 1)}
+          >
+            Tentar novamente
+          </button>
         </div>
+      ) : (
+        <>
+          <p className="muted small-text">
+            {result?.total ?? 0} movimentos disponíveis
+          </p>
+          {!items.length ? (
+            <Empty
+              title="Nenhum movimento encontrado"
+              text="Ajuste os filtros ou crie seu exercício personalizado."
+            />
+          ) : (
+            <div className="exercise-grid">
+              {items.map((e) => (
+                <article className="exercise-card" key={e.id}>
+                  <div className="exercise-symbol">
+                    <Dumbbell size={28} />
+                    <span>{e.muscle}</span>
+                  </div>
+                  <div className="exercise-card-body">
+                    <span className="tag">
+                      {e.owner_id
+                        ? "Personalizado"
+                        : `Biblioteca ${brand.name}`}
+                    </span>
+                    <h2>{e.name}</h2>
+                    <p className="muted">{e.equipment}</p>
+                    <p className="instructions">{e.instructions}</p>
+                    <button
+                      className="btn secondary full"
+                      onClick={() => setModal(e)}
+                    >
+                      {e.owner_id ? "Editar exercício" : "Ver e personalizar"}
+                      <ArrowUpRight size={17} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          {result && result.total > result.pageSize && (
+            <nav
+              className="catalog-pagination"
+              aria-label="Páginas de exercícios"
+            >
+              <button
+                className="btn secondary"
+                disabled={page <= 1}
+                onClick={() => setPage((n) => n - 1)}
+              >
+                Anterior
+              </button>
+              <span>
+                Página {page} de {Math.ceil(result.total / result.pageSize)}
+              </span>
+              <button
+                className="btn secondary"
+                disabled={page * result.pageSize >= result.total}
+                onClick={() => setPage((n) => n + 1)}
+              >
+                Próxima
+              </button>
+            </nav>
+          )}
+        </>
       )}
       {modal && (
         <Modal
@@ -1011,6 +1091,38 @@ export function Plans({
   );
 }
 export function ProfilePage({ data, mutate, busy }: PageProps) {
+  const [photoError, setPhotoError] = useState("");
+  const [photoNotice, setPhotoNotice] = useState("");
+  const [photoBusy, setPhotoBusy] = useState(false);
+  async function changePhoto(file: File | null) {
+    setPhotoError("");
+    setPhotoNotice("");
+    setPhotoBusy(true);
+    try {
+      const response = await fetch(
+        "/api/photo",
+        file
+          ? {
+              method: "PUT",
+              headers: {
+                "Content-Type": file.type || "application/octet-stream",
+              },
+              body: file,
+            }
+          : { method: "DELETE" },
+      );
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "Não foi possível atualizar a foto.");
+      }
+      setPhotoNotice(file ? "Foto atualizada." : "Foto removida.");
+      window.dispatchEvent(new Event(photoUpdatedEvent));
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : "Falha de conexão.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
   return (
     <>
       <Head title="Seu perfil" text="Como você aparece no acompanhamento." />
@@ -1026,7 +1138,12 @@ export function ProfilePage({ data, mutate, busy }: PageProps) {
         }}
       >
         <div className="person">
-          <Avatar name={data.profile.name} />
+          <Avatar
+            name={data.profile.name}
+            photoVersion={
+              data.profile.role === "student" ? data.photoVersion : null
+            }
+          />
           <div>
             <h2>{data.profile.name}</h2>
             <span className="muted">
@@ -1048,6 +1165,38 @@ export function ProfilePage({ data, mutate, busy }: PageProps) {
           Salvar perfil
         </button>
       </form>
+      {data.profile.role === "student" && (
+        <section className="panel narrow">
+          <h2>Foto de perfil</h2>
+          <label>
+            Escolher foto
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={photoBusy}
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) void changePhoto(file);
+              }}
+            />
+          </label>
+          <small>JPEG, PNG ou WebP, até 2 MB.</small>
+          {data.photoVersion && (
+            <button
+              className="btn secondary"
+              type="button"
+              disabled={photoBusy}
+              onClick={() => void changePhoto(null)}
+            >
+              Remover foto
+            </button>
+          )}
+          {photoBusy && <p role="status">Salvando foto…</p>}
+          {photoNotice && <p role="status">{photoNotice}</p>}
+          {photoError && <p role="alert">{photoError}</p>}
+        </section>
+      )}
     </>
   );
 }

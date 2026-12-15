@@ -6,20 +6,23 @@ import {
   rpc,
   fakeCPF,
   fixtureDraft,
+  directFixture,
   password,
+  seedExerciseIds,
 } from "./demo-utils.mjs";
 localOnly();
 const db = admin();
 const people = [
   ["professor@atlas.example", "Ana Costa", "teacher"],
   ["outro-professor@atlas.example", "Pedro Lima", "teacher"],
-  ["aluno@atlas.example", "Lucas Andrade", "student"],
 ];
-const {
-  data: { users },
-  error: usersError,
-} = await db.auth.admin.listUsers();
-if (usersError) throw usersError;
+const users = [];
+for (let page = 1; ; page++) {
+  const result = await db.auth.admin.listUsers({ page, perPage: 100 });
+  if (result.error) throw result.error;
+  users.push(...result.data.users);
+  if (result.data.users.length < 100) break;
+}
 for (const [email, name, role] of people) {
   let user = users.find((u) => u.email === email);
   if (!user) {
@@ -41,47 +44,32 @@ for (const [email, name, role] of people) {
     .eq("id", user.id);
   if (error) throw error;
 }
-const teacher = await login(people[0][0]),
-  student = await login(people[2][0]);
-const rid = await rpc(teacher, "register_student", {
-  p_name: "Lucas Andrade",
-  p_cpf: fakeCPF(),
-  p_email: people[2][0],
-  p_objective: "Hipertrofia",
-  p_level: "Intermediário",
-});
-const { data: rel } = await teacher
-  .from("relationships")
-  .select("*")
-  .eq("id", rid)
-  .single();
-if (rel.status === "pending") {
-  const { data: inv } = await teacher
-    .from("invitations")
-    .select("id")
-    .eq("relationship_id", rid)
-    .eq("status", "pending")
-    .single();
-  const {
-    data: { user },
-  } = await teacher.auth.getUser();
-  const delivery = await rpc(db, "invitation_delivery", {
-    p_id: inv.id,
-    p_teacher: user.id,
-  });
-  await rpc(student, "accept_invitation", { p_token: delivery.token });
-}
-await rpc(teacher, "register_student", {
-  p_name: "Beatriz Souza",
-  p_cpf: fakeCPF("876543210"),
-  p_email: "convite@atlas.example",
-  p_objective: "Condicionamento",
-  p_level: "Iniciante",
-});
+const teacher = await login(people[0][0]);
+const {
+  data: { user: owner },
+} = await teacher.auth.getUser();
+const studentFixture = await directFixture(
+  db,
+  owner.id,
+  fakeCPF(),
+  "Lucas Andrade",
+  "Hipertrofia",
+  "Intermediário",
+);
+const student = await login(studentFixture.email);
+const rid = studentFixture.id;
+await directFixture(
+  db,
+  owner.id,
+  fakeCPF("876543210"),
+  "Beatriz Souza",
+  "Condicionamento",
+);
 const { data: catalog } = await teacher
   .from("exercises")
   .select("*")
   .is("owner_id", null)
+  .in("id", seedExerciseIds)
   .order("id");
 const { data: existing } = await teacher
   .from("plans")
@@ -142,9 +130,9 @@ if (!existing.length) {
 await mkdir(".local", { recursive: true });
 await writeFile(
   ".local/demo-access.md",
-  `# Acessos fictícios locais\n\nSenha de todas as contas: ${password}\n\n${people.map(([email, name, role]) => `- ${name} (${role}): ${email}`).join("\n")}\n\nCaixa de convites: http://127.0.0.1:54324\n`,
+  `# Acessos fictícios locais\n\nSenha de todas as contas: ${password}\n\n${people.map(([email, name, role]) => `- ${name} (${role}): ${email}`).join("\n")}\n\nCPF fictício do aluno ativo: ${fakeCPF()}\n`,
   { mode: 0o600 },
 );
 console.log(
-  "Demonstração persistida: dois professores, um aluno ativo, vínculo pendente, ficha A/B/C, modelo, histórico e sessão em andamento. Acessos em .local/demo-access.md (não versionado).",
+  "Demonstração persistida: dois professores, dois alunos ativos, ficha A/B/C, modelo, histórico e sessão em andamento. Acessos em .local/demo-access.md (não versionado).",
 );

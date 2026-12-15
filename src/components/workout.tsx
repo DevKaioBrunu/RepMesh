@@ -17,6 +17,7 @@ import {
   Timer,
 } from "lucide-react";
 import type { PageProps } from "./app";
+import { MovementGuide } from "./movement-guide";
 import { Empty, Head, date } from "./ui";
 import {
   days,
@@ -59,7 +60,7 @@ export function StudentHome({ data, mutate, busy }: PageProps) {
       {!data.studentPlans.length ? (
         <Empty
           title="Seu próximo treino está a caminho"
-          text="Seu professor precisa publicar uma ficha para ela aparecer aqui. Se recebeu um convite, abra o link do e-mail e aceite o acompanhamento."
+          text="Seu professor precisa publicar uma ficha para ela aparecer aqui."
         />
       ) : (
         <div className="student-plans">
@@ -388,25 +389,12 @@ export function Workout({
             )}
           </div>
           <div className="execution-body">
-            {e.instructions && (
-              <details className="movement-guide">
-                <summary>
-                  Como executar
-                  <ChevronRight size={17} />
-                </summary>
-                <p>{e.instructions}</p>
-                {e.mediaUrl && (
-                  <a
-                    className="text-link"
-                    href={e.mediaUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Ver demonstração
-                  </a>
-                )}
-              </details>
-            )}
+            <MovementGuide
+              key={e.id}
+              name={e.name}
+              instructions={e.instructions}
+              mediaUrl={e.mediaUrl}
+            />
             {e.notes && (
               <div className="teacher-note">
                 <strong>Orientação do professor</strong>

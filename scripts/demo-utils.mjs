@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 export const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 export const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 export const password = process.env.DEMO_PASSWORD;
+export const seedExerciseIds = Array.from(
+  { length: 15 },
+  (_, i) => `10000000-0000-4000-a000-${String(i + 1).padStart(12, "0")}`,
+);
 export function localOnly() {
   if (
     !url ||
@@ -71,5 +75,53 @@ export function fixtureDraft(catalog) {
         notes: i === 0 ? "Desça com controle. Evite impulso." : "",
       })),
     })),
+  };
+}
+// Provisionamento fictício local pelo mesmo mecanismo privilegiado da aplicação.
+export async function directFixture(
+  db,
+  teacherId,
+  cpf,
+  name,
+  objective = "",
+  level = "Iniciante",
+) {
+  localOnly();
+  const reserved = await rpc(db, "reserve_direct_student", {
+    p_teacher: teacherId,
+    p_cpf: cpf,
+  });
+  let accountId = reserved.account_id || reserved.candidate_id;
+  const email = `${reserved.student_id}@student.repmesh.invalid`;
+  if (!accountId) {
+    const created = await db.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { name },
+      app_metadata: { repmesh_student_id: reserved.student_id },
+    });
+    if (created.error)
+      throw new Error("Não foi possível criar conta fictícia.");
+    accountId = created.data.user.id;
+  }
+  const account = await db.auth.admin.getUserById(accountId);
+  if (account.error || !account.data.user?.email)
+    throw new Error("Conta fictícia indisponível.");
+  const reset = await db.auth.admin.updateUserById(accountId, { password });
+  if (reset.error) throw new Error("Não foi possível preparar conta fictícia.");
+  const id = await rpc(db, "finish_direct_student", {
+    p_teacher: teacherId,
+    p_student: reserved.student_id,
+    p_account: accountId,
+    p_name: name,
+    p_objective: objective,
+    p_level: level,
+  });
+  return {
+    id,
+    accountId,
+    email: account.data.user.email,
+    studentId: reserved.student_id,
   };
 }

@@ -1,4 +1,4 @@
-export type Role = "teacher" | "student";
+export type Role = "teacher" | "student" | "admin";
 export type Profile = { id: string; name: string; role: Role };
 export type Relationship = {
   id: string;
@@ -9,12 +9,6 @@ export type Relationship = {
   level: string;
   status: "pending" | "active" | "ended";
   created_at: string;
-};
-export type Invitation = {
-  id: string;
-  relationship_id: string;
-  status: "pending" | "accepted" | "revoked";
-  expires_at: string;
 };
 export type Exercise = {
   id: string;
@@ -109,8 +103,8 @@ export type SetLog = {
 };
 export type Bundle = {
   profile: Profile;
+  photoVersion: string | null;
   relationships: Relationship[];
-  invitations: Invitation[];
   exercises: Exercise[];
   plans: Plan[];
   versions: Version[];
