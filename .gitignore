@@ -9,3 +9,14 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 coverage/
+
+/.agents/
+/.spec/
+/docs/
+/DocsExempl/
+/prompts/
+/Prompts/
+/scripts/
+/Skills/
+/AGENTS.md
+/CONTRIBUTORS.md

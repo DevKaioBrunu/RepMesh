@@ -1,4 +1,5 @@
 "use client";
+import Image from "next/image";
 import { useEffect, useRef, type ReactNode } from "react";
 import { X, Dumbbell, ArrowUpRight } from "lucide-react";
 import Link from "next/link";
@@ -15,12 +16,16 @@ export function Modal({
   useEffect(() => {
     const d = ref.current;
     d?.showModal();
+    d?.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => d?.close();
   }, []);
   return (
     <dialog
       ref={ref}
-      onCancel={onClose}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -79,7 +84,7 @@ export function Head({
 export function Badge({ status }: { status: string }) {
   const labels: Record<string, string> = {
     active: "Ativo",
-    pending: "Convite pendente",
+    pending: "Aguardando confirmação",
     ended: "Vínculo encerrado",
     accepted: "Aceito",
     revoked: "Revogado",
@@ -94,18 +99,31 @@ export function Badge({ status }: { status: string }) {
 export function Avatar({
   name,
   small = false,
+  photoVersion,
 }: {
   name: string;
   small?: boolean;
+  photoVersion?: string | null;
 }) {
   return (
     <span className={`avatar ${small ? "small" : ""}`} aria-hidden="true">
-      {name
-        .split(" ")
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((n) => n[0])
-        .join("")}
+      {photoVersion ? (
+        <Image
+          src={`/api/photo?v=${encodeURIComponent(photoVersion)}`}
+          alt=""
+          width={64}
+          height={64}
+          unoptimized
+          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        />
+      ) : (
+        name
+          .split(" ")
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((n) => n[0])
+          .join("")
+      )}
     </span>
   );
 }

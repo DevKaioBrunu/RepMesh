@@ -15,10 +15,9 @@ export function validCPF(value: string): boolean {
 }
 const text = (max = 500) => z.string().trim().max(max);
 const uuid = z.uuid();
-export const studentSchema = z.object({
+export const directStudentSchema = z.object({
   name: text(100).min(2, "Informe o nome completo"),
   cpf: z.string().refine(validCPF, "CPF inválido. Confira os 11 dígitos."),
-  email: z.email("Informe um e-mail válido"),
   objective: text().default(""),
   level: text(50).default("Iniciante"),
 });
