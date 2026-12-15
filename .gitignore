@@ -16,7 +16,9 @@ coverage/
 /DocsExempl/
 /prompts/
 /Prompts/
-/scripts/
+/scripts/*
+!/scripts/preparar-catalogo.py
+!/scripts/integration-direct-access.mjs
 /Skills/
 /AGENTS.md
 /CONTRIBUTORS.md

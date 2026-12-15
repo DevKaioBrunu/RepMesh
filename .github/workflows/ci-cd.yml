@@ -1,0 +1,99 @@
+name: CI/CD do RepMesh
+
+on:
+  pull_request:
+  push:
+    branches: [Dev, main]
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: Publicar este commit da main em produção após os testes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    name: Validar aplicação
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verificar tipos e lint
+        run: |
+          npx --no-install next typegen
+          npm run typecheck
+          npm run lint
+      - name: Testar domínio e preparação do catálogo
+        run: |
+          npm test
+          python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Preparar Supabase local com dados fictícios
+        run: |
+          npm run db:start > /dev/null
+          npm run setup:local
+          node --env-file=.env.local --input-type=module <<'JS'
+          for (const key of ["NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY", "DEMO_PASSWORD"]) {
+            console.log("::add-mask::" + process.env[key]);
+          }
+          JS
+          npm run demo:seed
+      - name: Verificar integração com o banco
+        run: npm run test:integration
+      - name: Compilar aplicação
+        run: npm run build
+      - name: Instalar Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Testar acesso direto e jornadas no navegador
+        run: |
+          if curl --silent --max-time 2 http://localhost:3000/ -o /dev/null; then
+            echo "A porta da aplicação já está em uso." >&2
+            exit 1
+          fi
+          node_modules/.bin/next start --hostname 127.0.0.1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 http://localhost:3000/ -o /dev/null
+          kill -0 "$server_pid"
+          node --env-file=.env.local scripts/integration-direct-access.mjs
+          npm run test:e2e
+
+  publicar:
+    name: Publicar na Vercel
+    needs: validar
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publicar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: repmesh-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enviar o commit validado para build e deploy de produção
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          : "${VERCEL_ORG_ID:?Configure a variável VERCEL_ORG_ID em production}"
+          : "${VERCEL_PROJECT_ID:?Configure a variável VERCEL_PROJECT_ID em production}"
+          : "${VERCEL_TOKEN:?Configure o segredo VERCEL_TOKEN em production}"
+          npx --yes vercel@69.2.0 deploy --prod --yes --token "$VERCEL_TOKEN"

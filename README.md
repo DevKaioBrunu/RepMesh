@@ -92,6 +92,19 @@ Navegador verifica administração, cadastro por CPF, ficha A/B, publicação, r
 
 Se o build falhar somente no sandbox do agente ao executar subprocessos de TypeScript, repita no terminal normal. Isso não exige alterar o projeto. Em distribuições não suportadas pelo Playwright, pode ser necessário instalar as dependências de sistema do Chromium conforme a mensagem do instalador.
 
+## CI/CD
+
+O [workflow do RepMesh](.github/workflows/ci-cd.yml) roda em pull requests, em pushes para `Dev` e `main` e por acionamento manual. O job **Validar aplicação** instala pelo lockfile, gera os tipos de rotas, verifica TypeScript e lint, executa Vitest e os testes Python do catálogo. Em seguida, aplica as migrações em um Supabase descartável, carrega a demonstração, verifica a integração com o banco e compila o Next.js. O acesso direto e as jornadas Playwright usam o servidor desse build. Para exigir esse resultado antes de um merge, selecione **Validar aplicação** nas regras da branch.
+
+### Ativar o deploy na Vercel
+
+1. Prepare o projeto de produção na Vercel com Node.js 22.x e o banco Supabase com as migrações compatíveis com a versão a publicar. Confira o esquema, o catálogo e a configuração de Auth descrita neste README. O operador administra as migrações de produção separadamente.
+2. No ambiente **Production** da Vercel, configure `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` e `APP_URL`. Use a origem HTTPS definitiva em `APP_URL` e nos redirecionamentos do Supabase. Mantenha a chave de serviço nas variáveis de servidor.
+3. No GitHub, crie o ambiente **production** em **Settings → Environments** e restrinja as implantações à branch `main`. Cadastre `VERCEL_ORG_ID` e `VERCEL_PROJECT_ID` como **environment variables** e `VERCEL_TOKEN` como **environment secret**. O token precisa de acesso ao projeto escolhido.
+4. Com o workflow disponível na `main`, abra **Actions → CI/CD do RepMesh → Run workflow**, selecione `main` e marque **Publicar este commit da main em produção após os testes**. Com a caixa desmarcada, o acionamento executa apenas a validação.
+
+Uma falha em qualquer verificação bloqueia o job **Publicar na Vercel**. Quando autorizado, ele parte de um novo checkout do mesmo commit e a Vercel faz o build com as variáveis de produção. O ambiente fictício do CI fica no runner de testes. A [configuração da Vercel](vercel.json) desabilita deploys automáticos pelo Git. [Comando de deploy](https://vercel.com/docs/cli/deploy) · [Configuração da integração Git](https://vercel.com/docs/project-configuration/git-configuration).
+
 ## Organização
 
 - `src/domains/`: tipos, regras e validação compartilhada.
